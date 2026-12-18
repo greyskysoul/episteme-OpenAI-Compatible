@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.aryan.reader.shared.ReaderFishVoice
+import com.aryan.reader.shared.OPENAI_COMPATIBLE_PROVIDER
 import com.aryan.reader.shared.ui.SharedAiSettingsScreen
 import com.aryan.reader.shared.ui.SharedAiSettingsStrings
 import com.aryan.reader.shared.ui.toggleSharedMobileTtsVoiceFavorite
@@ -27,6 +28,7 @@ fun AiSettingsScreen(onBackClick: () -> Unit) {
     val geminiLabel = stringResource(R.string.provider_gemini)
     val groqLabel = stringResource(R.string.provider_groq)
     val fishLabel = stringResource(R.string.provider_fish)
+    val openAiCompatibleLabel = stringResource(R.string.provider_openai_compatible)
 
     var geminiTtsOptions by remember { mutableStateOf(aiByokTtsModelFallback) }
     var fishVoices by remember { mutableStateOf<List<ReaderFishVoice>>(emptyList()) }
@@ -38,6 +40,22 @@ fun AiSettingsScreen(onBackClick: () -> Unit) {
 
     fun refresh() {
         settings = loadAiByokSettings(context)
+    }
+
+    val openAiCompatibleSupported = BuildConfig.FLAVOR == "oss" && !BuildConfig.IS_OFFLINE
+    val modelOptions = if (openAiCompatibleSupported) {
+        androidAiModelOptions(settings)
+    } else {
+        aiByokModelOptions
+    }
+    val openAiCompatibleUrlError = if (
+        openAiCompatibleSupported &&
+        settings.openAiCompatibleBaseUrl.isNotBlank() &&
+        normalizeOpenAiCompatibleBaseUrl(settings.openAiCompatibleBaseUrl) == null
+    ) {
+        stringResource(R.string.ai_settings_openai_compatible_url_error)
+    } else {
+        null
     }
 
     // Live TTS model list (ListModels filtered to TTS) when a Gemini key is
@@ -68,7 +86,11 @@ fun AiSettingsScreen(onBackClick: () -> Unit) {
             "gemini" to maskedAiByokKey(context, "gemini"),
             "groq" to maskedAiByokKey(context, "groq"),
             "fish" to maskedAiByokKey(context, "fish"),
-        ),
+        ) + if (openAiCompatibleSupported) {
+            mapOf(OPENAI_COMPATIBLE_PROVIDER to maskedAiByokKey(context, OPENAI_COMPATIBLE_PROVIDER))
+        } else {
+            emptyMap()
+        },
         strings = SharedAiSettingsStrings(
             title = stringResource(R.string.ai_settings_title),
             backDescription = stringResource(R.string.action_back),
@@ -97,7 +119,15 @@ fun AiSettingsScreen(onBackClick: () -> Unit) {
             saveAction = stringResource(R.string.action_save),
             deleteAction = stringResource(R.string.action_delete),
             cancelAction = stringResource(R.string.action_cancel),
-            providerLabels = mapOf("gemini" to geminiLabel, "groq" to groqLabel, "fish" to fishLabel),
+            providerLabels = mapOf(
+                "gemini" to geminiLabel,
+                "groq" to groqLabel,
+                "fish" to fishLabel,
+            ) + if (openAiCompatibleSupported) {
+                mapOf(OPENAI_COMPATIBLE_PROVIDER to openAiCompatibleLabel)
+            } else {
+                emptyMap()
+            },
             saveDialogTitle = { context.getString(R.string.dialog_save_provider_key, it) },
             deleteDialogTitle = { context.getString(R.string.dialog_delete_provider_key, it) },
             deleteKeyDescription = { context.getString(R.string.content_desc_delete_provider_key, it) },
@@ -109,6 +139,12 @@ fun AiSettingsScreen(onBackClick: () -> Unit) {
             noVoicesForLanguage = { context.getString(R.string.tts_no_voices_for_language) },
             addFavoriteDescription = stringResource(R.string.tts_add_favorite),
             removeFavoriteDescription = stringResource(R.string.tts_remove_favorite),
+            openAiCompatibleTitle = stringResource(R.string.ai_settings_openai_compatible_title),
+            openAiCompatibleDescription = stringResource(R.string.ai_settings_openai_compatible_desc),
+            openAiCompatibleBaseUrlLabel = stringResource(R.string.ai_settings_openai_compatible_base_url),
+            openAiCompatibleBaseUrlHint = stringResource(R.string.ai_settings_openai_compatible_base_url_hint),
+            openAiCompatibleModelLabel = stringResource(R.string.ai_settings_openai_compatible_model),
+            openAiCompatibleUrlError = stringResource(R.string.ai_settings_openai_compatible_url_error),
         ),
         onBackClick = onBackClick,
         onSaveKey = { provider, key ->
@@ -141,6 +177,25 @@ fun AiSettingsScreen(onBackClick: () -> Unit) {
             if (updated.ttsSpeakerId != settings.ttsSpeakerId) {
                 saveTtsSpeaker(context, updated.ttsSpeakerId)
             }
+            refresh()
+        },
+        textModelOptions = modelOptions,
+        showOpenAiCompatibleSettings = openAiCompatibleSupported,
+        openAiCompatibleBaseUrl = settings.openAiCompatibleBaseUrl,
+        openAiCompatibleModel = settings.openAiCompatibleModel,
+        openAiCompatibleUrlError = openAiCompatibleUrlError,
+        onOpenAiCompatibleBaseUrlChange = { value ->
+            saveAiByokSettings(
+                context,
+                settings.copy(openAiCompatibleBaseUrl = value),
+            )
+            refresh()
+        },
+        onOpenAiCompatibleModelChange = { value ->
+            saveAiByokSettings(
+                context,
+                withOpenAiCompatibleModel(settings, value),
+            )
             refresh()
         },
         ttsModelOptions = geminiTtsOptions + aiByokTtsModelFallback.filter { fallback ->

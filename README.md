@@ -13,6 +13,19 @@
 
 <br/>
 
+> **Personal fork / unofficial build.** This repository is a fork of
+> [Episteme Reader](https://github.com/Aryan-Raj3112/episteme) by
+> [greyskysoul](https://github.com/greyskysoul). The default branch,
+> `OpenAI-Compatible`, adds an optional OpenAI-compatible text AI provider to the
+> Android OSS build (see [OpenAI-Compatible API](#openai-compatible-api-this-fork)).
+> Its Android package is `com.aryan.reader.oss.oaic` and the app is labelled
+> **Episteme OAIC (Unofficial)**, so it can be installed alongside the upstream apps.
+> It is **not** an official Episteme release, and the download badges below link to
+> the upstream project, whose builds do not include these changes. Signed fork builds
+> are published on this repository's
+> [Releases](https://github.com/greyskysoul/episteme-OpenAI-Compatible/releases) page.
+> `main` tracks upstream.
+
 <table>
   <tr>
     <td width="50%" align="center">
@@ -57,6 +70,60 @@ Available across supported editions unless noted in the edition table:
 
 Future desktop platforms can use the same Standard and Offline model as support expands.
 
+## OpenAI-Compatible API (this fork)
+
+This fork adds an optional bring-your-own-key (BYOK) text provider that speaks the
+OpenAI Chat Completions API to any compatible HTTPS endpoint (OpenAI, OpenRouter,
+OpenCode, self-hosted gateways, and similar services).
+
+* **Availability:** Android **OSS** build only. The settings are hidden in the OSS
+  Offline build, and iOS/desktop do not expose this provider.
+* **Configuration:** Open **AI settings** and fill in the **OpenAI-compatible
+  endpoint** section:
+  * **Base URL (HTTPS):** for example `https://api.openai.com/v1`. The URL must use
+    HTTPS and must not contain user info, a query string, or a fragment.
+  * **Model ID:** for example `gpt-4o-mini`. The model appears in the **Smart
+    dictionary**, **Summaries**, and **Recaps** model pickers.
+  * **API key:** stored encrypted like the other provider keys.
+* **Request format:** the app appends `/chat/completions` to the base URL, sends
+  `Authorization: Bearer <key>`, and consumes the streamed SSE (`text/event-stream`)
+  response.
+* **Coverage:** Smart dictionary, Summaries, and Recaps. PDF/image summaries still
+  require a Gemini model, and TTS is unchanged.
+* **OpenCode:** requests to `opencode.ai` also send the `x-opencode-session` header
+  required by that service.
+
+Also included on this branch:
+
+* Dictionary lookups use a Simplified Chinese (zh-Hans) prompt when the UI locale is
+  Simplified Chinese; other locales keep the original English prompt.
+* Windows-hosted Android builds resolve `cargo.exe` and the NDK `.cmd` compiler
+  wrappers correctly.
+
+## Signed releases (this fork)
+
+Signed APKs are built by the
+[android-oaic-release.yml](.github/workflows/android-oaic-release.yml) workflow.
+
+* **Tag release:** push a tag beginning with `oaic-v`, for example:
+  ```bash
+  git tag oaic-v1.0.61
+  git push origin oaic-v1.0.61
+  ```
+  The workflow builds the online OSS release variant, verifies the APK signature, and
+  attaches the APK and `SHA256SUMS.txt` to a GitHub Release.
+* **Manual build:** run **Android OAIC signed release** from the Actions tab. Leave the
+  tag input empty to upload only the workflow artifact; provide a tag to create a
+  release (a draft by default).
+* **Output:** `Episteme-oss-v<version>-oaic-unofficial-release.apk`.
+* **Signing:** the repository secrets `OAIC_KEYSTORE_BASE64`,
+  `OAIC_KEYSTORE_PASSWORD`, `OAIC_KEY_ALIAS`, and `OAIC_KEY_PASSWORD` hold the personal
+  release key. The keystore and its passwords are not committed.
+* **Certificate SHA-256:** `3be9add7428a5a2c2c55221f346318952092296993ec6d70282d9319e21d2cae`
+  (compare with `apksigner verify --print-certs`).
+* **Updates:** only builds signed with this key can update an installed fork build.
+  Upstream Episteme builds use different keys.
+
 ## Translations
 
 Episteme Reader translations are managed through our [self-hosted Weblate instance](https://translate.epistemereader.com/). Sign in with GitHub to contribute.
@@ -69,18 +136,19 @@ Translation contributors are required to accept the Episteme Contributor License
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/Aryan-Raj3112/episteme.git
-   cd episteme
+   git clone https://github.com/greyskysoul/episteme-OpenAI-Compatible.git
+   cd episteme-OpenAI-Compatible
    ```
 
 2. Build Android:
-   * Open in Android Studio and run the `ossDebug` or `ossOfflineDebug` variant, or
+   * Open in Android Studio and run the `ossDebug` variant (or `ossReleaseOffline` for
+     the offline build), or
    * Build from the command line:
      ```bash
      ./gradlew assembleOssDebug
      ```
    The APK will be generated at:
-   `app/build/outputs/apk/oss/debug/Episteme-oss-v{version}-oss-debug.apk`
+   `app/build/outputs/renamed-apk/ossDebug/Episteme-oss-v{version}-oaic-unofficial-debug.apk`
 
 3. Build desktop:
    ```bash
@@ -135,4 +203,4 @@ Help make Episteme Reader better:
 
 ## License
 
-Licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See the [LICENSE](../LICENSE) file.
+Licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See the [LICENSE](LICENSE) file.

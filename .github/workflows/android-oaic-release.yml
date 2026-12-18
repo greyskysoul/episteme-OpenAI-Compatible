@@ -1,0 +1,167 @@
+name: Android OAIC signed release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example oaic-v1.0.61). Leave empty to build and upload the workflow artifact only."
+        required: false
+        default: ""
+        type: string
+      draft:
+        description: "Create the release as a draft (manual runs only)"
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - "oaic-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-oaic-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and sign OSS release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - name: Install Rust toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          ( cd rust/office-oxide-bridge && cargo --version )
+
+      - name: Configure release signing
+        env:
+          OAIC_KEYSTORE_BASE64: ${{ secrets.OAIC_KEYSTORE_BASE64 }}
+          OAIC_KEYSTORE_PASSWORD: ${{ secrets.OAIC_KEYSTORE_PASSWORD }}
+          OAIC_KEY_ALIAS: ${{ secrets.OAIC_KEY_ALIAS }}
+          OAIC_KEY_PASSWORD: ${{ secrets.OAIC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in OAIC_KEYSTORE_BASE64 OAIC_KEYSTORE_PASSWORD OAIC_KEY_ALIAS OAIC_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing repository secret $name" >&2
+              exit 1
+            fi
+          done
+          KEYSTORE="$RUNNER_TEMP/oaic-release.p12"
+          printf '%s' "$OAIC_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          {
+            echo "MYAPP_RELEASE_STORE_FILE=$KEYSTORE"
+            echo "MYAPP_RELEASE_STORE_TYPE=PKCS12"
+            echo "MYAPP_RELEASE_STORE_PASSWORD=$OAIC_KEYSTORE_PASSWORD"
+            echo "MYAPP_RELEASE_KEY_ALIAS=$OAIC_KEY_ALIAS"
+            echo "MYAPP_RELEASE_KEY_PASSWORD=$OAIC_KEY_PASSWORD"
+          } >> local.properties
+          chmod 600 local.properties
+
+      - name: Build signed OSS release
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          chmod +x gradlew
+          ./gradlew :app:assembleOssRelease --no-build-cache --max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx4g
+
+      - name: Verify signature and write checksums
+        run: |
+          set -euo pipefail
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          APK_DIR="app/build/outputs/renamed-apk/ossRelease"
+          shopt -s nullglob
+          APKS=("$APK_DIR"/*.apk)
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "Expected one APK in $APK_DIR, found ${#APKS[@]}" >&2
+            exit 1
+          fi
+          APK="${APKS[0]}"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          SIGNER_SHA256="$("$BT/apksigner" verify --print-certs "$APK" | sed -n 's/^.*certificate SHA-256 digest: //p' | head -n1)"
+          if [ -z "$SIGNER_SHA256" ]; then
+            echo "Could not read signer SHA-256 fingerprint" >&2
+            exit 1
+          fi
+          EXPECTED_SHA256="3be9add7428a5a2c2c55221f346318952092296993ec6d70282d9319e21d2cae"
+          if [ "$SIGNER_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "Signer fingerprint mismatch: expected $EXPECTED_SHA256, got $SIGNER_SHA256" >&2
+            exit 1
+          fi
+          echo "Signer SHA-256: $SIGNER_SHA256"
+          echo "SIGNER_SHA256=$SIGNER_SHA256" >> "$GITHUB_ENV"
+          ( cd "$APK_DIR" && sha256sum -- *.apk > SHA256SUMS.txt )
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: episteme-oaic-${{ github.sha }}
+          path: |
+            app/build/outputs/renamed-apk/ossRelease/*.apk
+            app/build/outputs/renamed-apk/ossRelease/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.event_name == 'push' || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+        run: |
+          set -euo pipefail
+          APK_DIR="app/build/outputs/renamed-apk/ossRelease"
+          shopt -s nullglob
+          APKS=("$APK_DIR"/*.apk)
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "Expected one APK in $APK_DIR, found ${#APKS[@]}" >&2
+            exit 1
+          fi
+          VERSION_NAME="$(basename "${APKS[0]}" | sed -n 's/^Episteme-oss-v\(.*\)-release\.apk$/\1/p')"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "Could not read version from $(basename "${APKS[0]}")" >&2
+            exit 1
+          fi
+          ASSETS=("${APKS[@]}" "$APK_DIR"/SHA256SUMS.txt)
+          cat > release-notes.md <<EOF
+          Unofficial signed Android build of Episteme OAIC, a personal fork of Episteme Reader.
+
+          - Application ID: com.aryan.reader.oss.oaic
+          - Version: ${VERSION_NAME}
+          - Signing certificate SHA-256: ${SIGNER_SHA256}
+          - Source commit: ${GITHUB_SHA}
+          - Checksums: see SHA256SUMS.txt
+
+          See the README for OpenAI-compatible endpoint setup.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            args=(--title "Episteme OAIC $TAG (Unofficial)" --notes-file release-notes.md --target "$GITHUB_SHA")
+            if [ "$DRAFT" = "true" ]; then
+              args+=(--draft)
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" "${args[@]}"
+          fi

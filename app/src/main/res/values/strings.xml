@@ -2012,6 +2012,8 @@
     <string name="provider_groq" translatable="false">Groq</string>
     <!-- Provider/product name. Do not translate. -->
     <string name="provider_fish" translatable="false">Fish Audio</string>
+    <!-- Provider/product name. Do not translate. -->
+    <string name="provider_openai_compatible" translatable="false">OpenAI-Compatible</string>
     <!-- AI = Artificial Intelligence. Keep the acronym "AI" as-is. -->
     <string name="ai_definition_title">AI Definition</string>
     <!-- Chapter label. %1$d = 1-indexed chapter number. Example: "Chapter 4". -->
@@ -2043,7 +2045,8 @@
     <!-- AI = Artificial Intelligence. %1$d = HTTP/status code; %2$s = raw provider error body. Example: "AI provider error: 429. Rate limit exceeded". -->
     <string name="ai_error_provider_error">AI provider error: %1$d. %2$s</string>
     <!-- Gemini and Groq are provider names. PDF = file format; keep all as-is. -->
-    <string name="ai_error_gemini_required_for_image_summary">This summary needs a Gemini model because the selected Groq models do not support PDF/image input.</string>
+    <string name="ai_error_gemini_required_for_image_summary">PDF/image summaries require a Gemini model. Select a Gemini model for Summaries in AI settings.</string>
+    <string name="ai_error_openai_compatible_invalid_base_url">Enter a valid HTTPS base URL in AI settings.</string>
     <string name="feedback_error_sign_in_required">You must be signed in to use feedback.</string>
     <string name="feedback_error_sign_in_submit">You must be signed in to submit feedback.</string>
     <string name="feedback_error_ticket_image_limit">Max 3 images allowed for tickets.</string>
@@ -2112,6 +2115,12 @@
     <!-- Confirmation body when deleting an AI provider key: features using that provider stop until a new key is saved. -->
     <string name="dialog_delete_key_desc">Features using this provider will stop working until a new key is saved.</string>
     <string name="ai_settings_no_key_saved">No key saved</string>
+    <string name="ai_settings_openai_compatible_title">OpenAI-compatible endpoint</string>
+    <string name="ai_settings_openai_compatible_desc">Use an HTTPS Chat Completions endpoint for text features. Enter its base URL, model ID, and API key above.</string>
+    <string name="ai_settings_openai_compatible_base_url">Base URL (HTTPS)</string>
+    <string name="ai_settings_openai_compatible_base_url_hint">Example: https://api.openai.com/v1</string>
+    <string name="ai_settings_openai_compatible_model">Model ID</string>
+    <string name="ai_settings_openai_compatible_url_error">Enter an HTTPS base URL without query or fragment.</string>
     <!-- Accessibility label for deleting a provider key. %1$s = provider display name. Example: "Delete Gemini key". -->
     <string name="content_desc_delete_provider_key">Delete %1$s key</string>
     <string name="label_model">Model</string>

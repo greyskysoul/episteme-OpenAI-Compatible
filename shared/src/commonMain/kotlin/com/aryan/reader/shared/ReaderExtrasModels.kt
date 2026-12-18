@@ -83,6 +83,8 @@ data class ReaderAiModelOption(
     val id: String = "$provider:$name"
 }
 
+const val OPENAI_COMPATIBLE_PROVIDER = "openai_compatible"
+
 // A Fish voice as exposed by the Fish API (GET /model) or the worker catalog
 // (GET /v2/voices). [id] is the alias in the worker catalog or the Fish
 // model _id for BYOK voices; [referenceId] is what TTS requests send.
@@ -113,20 +115,31 @@ data class ReaderAiByokSettings(
     // Provider-specific: Gemini prebuilt voice name, or Fish alias/reference_id.
     val ttsSpeakerId: String = DEFAULT_CLOUD_TTS_SPEAKER_ID,
     val serverBackedReaderAiFeatures: Boolean = false,
-    val serverBackedCloudTts: Boolean = false
+    val serverBackedCloudTts: Boolean = false,
+    // Android OSS only: an HTTPS Chat Completions-compatible endpoint.
+    val openAiCompatibleKey: String = "",
+    val openAiCompatibleBaseUrl: String = "",
+    val openAiCompatibleModel: String = ""
 ) {
     fun sanitized(): ReaderAiByokSettings {
         val knownTextModelIds = ReaderAiModelOptions.mapTo(mutableSetOf()) { it.id }
+        fun isKnownTextModelId(id: String): Boolean =
+            id in knownTextModelIds ||
+                id.startsWith("$OPENAI_COMPATIBLE_PROVIDER:") &&
+                id.removePrefix("$OPENAI_COMPATIBLE_PROVIDER:").isNotBlank()
         val knownTtsModelIds = ReaderTtsByokOptions.mapTo(mutableSetOf()) { it.id } +
             setOf(GEMINI_CLOUD_TTS_MODEL_ID)
         return copy(
             geminiKey = geminiKey.trim(),
             groqKey = groqKey.trim(),
             fishKey = fishKey.trim(),
-            modelForAll = modelForAll.takeIf { it in knownTextModelIds }.orEmpty(),
-            defineModel = defineModel.takeIf { it in knownTextModelIds }.orEmpty(),
-            summarizeModel = summarizeModel.takeIf { it in knownTextModelIds }.orEmpty(),
-            recapModel = recapModel.takeIf { it in knownTextModelIds }.orEmpty(),
+            openAiCompatibleKey = openAiCompatibleKey.trim(),
+            openAiCompatibleBaseUrl = openAiCompatibleBaseUrl.trim(),
+            openAiCompatibleModel = openAiCompatibleModel.trim(),
+            modelForAll = modelForAll.takeIf(::isKnownTextModelId).orEmpty(),
+            defineModel = defineModel.takeIf(::isKnownTextModelId).orEmpty(),
+            summarizeModel = summarizeModel.takeIf(::isKnownTextModelId).orEmpty(),
+            recapModel = recapModel.takeIf(::isKnownTextModelId).orEmpty(),
             ttsModel = ttsModel.takeIf { it in knownTtsModelIds }.orEmpty(),
             ttsSpeakerId = ttsSpeakerId.ifBlank { DEFAULT_CLOUD_TTS_SPEAKER_ID }
         )
@@ -149,6 +162,7 @@ data class ReaderAiByokSettings(
             "gemini" -> geminiKey
             "groq" -> groqKey
             "fish" -> fishKey
+            OPENAI_COMPATIBLE_PROVIDER -> openAiCompatibleKey
             else -> ""
         }.trim()
     }
@@ -156,7 +170,9 @@ data class ReaderAiByokSettings(
     // Provider selected for BYOK TTS ("gemini", "fish", or "" when unset).
     val ttsProvider: String get() = ttsModel.substringBefore(':', "").takeIf { ttsModel.contains(':') }.orEmpty()
 
-    val hasAnyAiKey: Boolean get() = geminiKey.isNotBlank() || groqKey.isNotBlank() || fishKey.isNotBlank()
+    val hasAnyAiKey: Boolean
+        get() = geminiKey.isNotBlank() || groqKey.isNotBlank() ||
+            fishKey.isNotBlank() || openAiCompatibleKey.isNotBlank()
     val areReaderAiFeaturesAvailable: Boolean get() = !hideReaderAiFeatures && (serverBackedReaderAiFeatures || hasAnyAiKey)
     // LEGACY: pre-Fish live-model check. Kept for older clients (notably iOS,
     // which still gates on it); Android uses isAnyByokTtsAvailable.

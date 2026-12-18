@@ -110,6 +110,12 @@ data class SharedAiSettingsStrings(
     val backendStatusSignedIn: Boolean = false,
     val backendStatusHasToken: Boolean = false,
     val backendStatusHasWorkerUrl: Boolean = false,
+    val openAiCompatibleTitle: String = "OpenAI-compatible endpoint",
+    val openAiCompatibleDescription: String = "Use an HTTPS Chat Completions endpoint for text features.",
+    val openAiCompatibleBaseUrlLabel: String = "Base URL (HTTPS)",
+    val openAiCompatibleBaseUrlHint: String = "Example: https://api.openai.com/v1",
+    val openAiCompatibleModelLabel: String = "Model ID",
+    val openAiCompatibleUrlError: String = "Enter an HTTPS base URL without query or fragment.",
 )
 
 /** Android-parity AI/BYOK settings UI. Secure storage and persistence stay platform-owned. */
@@ -145,6 +151,15 @@ fun SharedAiSettingsScreen(
     // hide cloud TTS model/voice/cache controls while the TTS logic stays.
     // Defaults stay true so Android behavior remains the benchmark.
     showCloudTts: Boolean = true,
+    // Android OSS uses the shared screen but passes its own model options so
+    // the manually configured OpenAI-compatible model can be selected.
+    textModelOptions: List<ReaderAiModelOption> = ReaderAiModelOptions,
+    showOpenAiCompatibleSettings: Boolean = false,
+    openAiCompatibleBaseUrl: String = "",
+    openAiCompatibleModel: String = "",
+    openAiCompatibleUrlError: String? = null,
+    onOpenAiCompatibleBaseUrlChange: ((String) -> Unit)? = null,
+    onOpenAiCompatibleModelChange: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var currentSettings by remember(settings) { mutableStateOf(settings) }
@@ -267,6 +282,39 @@ fun SharedAiSettingsScreen(
                 modifier = Modifier.align(Alignment.End),
             ) { Text(strings.saveKey) }
 
+            if (showOpenAiCompatibleSettings) {
+                HorizontalDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        strings.openAiCompatibleTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        strings.openAiCompatibleDescription,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = openAiCompatibleBaseUrl,
+                    onValueChange = { onOpenAiCompatibleBaseUrlChange?.invoke(it) },
+                    label = { Text(strings.openAiCompatibleBaseUrlLabel) },
+                    supportingText = {
+                        Text(openAiCompatibleUrlError ?: strings.openAiCompatibleBaseUrlHint)
+                    },
+                    isError = openAiCompatibleUrlError != null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = openAiCompatibleModel,
+                    onValueChange = { onOpenAiCompatibleModelChange?.invoke(it) },
+                    label = { Text(strings.openAiCompatibleModelLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             HorizontalDivider()
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -284,17 +332,17 @@ fun SharedAiSettingsScreen(
             }
 
             if (currentSettings.useOneModel) {
-                SharedAiModelSelector(strings.allFeatures, strings.allFeaturesDescription, currentSettings.modelForAll, ReaderAiModelOptions, strings) {
+                SharedAiModelSelector(strings.allFeatures, strings.allFeaturesDescription, currentSettings.modelForAll, textModelOptions, strings) {
                     updateSettings(currentSettings.copy(modelForAll = it))
                 }
             } else {
-                SharedAiModelSelector(strings.smartDictionary, strings.smartDictionaryDescription, currentSettings.defineModel, ReaderAiModelOptions, strings) {
+                SharedAiModelSelector(strings.smartDictionary, strings.smartDictionaryDescription, currentSettings.defineModel, textModelOptions, strings) {
                     updateSettings(currentSettings.copy(defineModel = it))
                 }
-                SharedAiModelSelector(strings.summaries, strings.summariesDescription, currentSettings.summarizeModel, ReaderAiModelOptions, strings) {
+                SharedAiModelSelector(strings.summaries, strings.summariesDescription, currentSettings.summarizeModel, textModelOptions, strings) {
                     updateSettings(currentSettings.copy(summarizeModel = it))
                 }
-                SharedAiModelSelector(strings.recaps, strings.recapsDescription, currentSettings.recapModel, ReaderAiModelOptions, strings) {
+                SharedAiModelSelector(strings.recaps, strings.recapsDescription, currentSettings.recapModel, textModelOptions, strings) {
                     updateSettings(currentSettings.copy(recapModel = it))
                 }
             }

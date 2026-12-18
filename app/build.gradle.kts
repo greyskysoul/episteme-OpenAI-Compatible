@@ -92,8 +92,9 @@ android {
     productFlavors {
         create("oss") {
             dimension = "version"
-            applicationIdSuffix = ".oss"
-            versionNameSuffix = "-oss"
+            // Unofficial fork: keep the app installable alongside the upstream OSS build.
+            applicationIdSuffix = ".oss.oaic"
+            versionNameSuffix = "-oaic-unofficial"
             buildConfigField("String", "AI_WORKER_URL", "\"\"")
             buildConfigField("String", "VERIFIER_WORKER_URL", "\"\"")
             buildConfigField("String", "FEEDBACK_WORKER_URL", "\"\"")
@@ -122,6 +123,8 @@ android {
             val storePath = localProperties.getProperty("MYAPP_RELEASE_STORE_FILE")
             if (!storePath.isNullOrEmpty()) {
                 storeFile = file(storePath)
+                // Fork releases use a PKCS12 keystore; override with MYAPP_RELEASE_STORE_TYPE if needed.
+                storeType = localProperties.getProperty("MYAPP_RELEASE_STORE_TYPE", "PKCS12")
                 storePassword = localProperties.getProperty("MYAPP_RELEASE_STORE_PASSWORD")
                 keyAlias = localProperties.getProperty("MYAPP_RELEASE_KEY_ALIAS")
                 keyPassword = localProperties.getProperty("MYAPP_RELEASE_KEY_PASSWORD")
@@ -256,9 +259,14 @@ val officeOxideCrateDir = rootProject.layout.projectDirectory.dir("rust/office-o
 val officeOxideJniLibsDir = layout.buildDirectory.dir("generated/officeOxideJni")
 fun resolveCargoExecutable(): String? {
     val pathEntries = System.getenv("PATH").orEmpty().split(File.pathSeparator).filter { it.isNotBlank() }
+    val cargoExecutable = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        "cargo.exe"
+    } else {
+        "cargo"
+    }
     val candidates = buildList {
-        addAll(pathEntries.map { File(it, "cargo") })
-        add(File(System.getProperty("user.home"), ".cargo/bin/cargo"))
+        addAll(pathEntries.map { File(it, cargoExecutable) })
+        add(File(System.getProperty("user.home"), ".cargo/bin/$cargoExecutable"))
     }
     return candidates.firstOrNull { it.canExecute() }?.absolutePath
 }
@@ -315,7 +323,7 @@ fun registerOfficeOxideLibrary(abi: String, cargoTriple: String): TaskProvider<S
     val ndkLinker: String? = runCatching {
         File(
             resolveNdkDir(),
-            "toolchains/llvm/prebuilt/${hostNdkPrebuilt()}/bin/${abiToNdkClang(abi)}",
+            "toolchains/llvm/prebuilt/${hostNdkPrebuilt()}/bin/${abiToNdkClang(abi)}${hostNdkWrapperSuffix()}",
         ).absolutePath
     }.getOrNull()
     if (cargo != null && ndkLinker == null) {
@@ -392,11 +400,18 @@ fun abiToNdkClang(abi: String): String = when (abi) {
 }
 
 /** NDK prebuilt directory name for this host OS. */
-fun hostNdkPrebuilt(): String = if (System.getProperty("os.name").startsWith("Mac", ignoreCase = true)) {
-    "darwin-x86_64"
-} else {
-    "linux-x86_64"
+fun hostNdkPrebuilt(): String {
+    val osName = System.getProperty("os.name").lowercase()
+    return when {
+        osName.startsWith("mac") -> "darwin-x86_64"
+        osName.startsWith("windows") -> "windows-x86_64"
+        else -> "linux-x86_64"
+    }
 }
+
+/** Windows NDK compiler wrappers require their `.cmd` suffix when invoked directly. */
+fun hostNdkWrapperSuffix(): String =
+    if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) ".cmd" else ""
 
 /**
  * Locates the NDK directory from the standard environment variables, an

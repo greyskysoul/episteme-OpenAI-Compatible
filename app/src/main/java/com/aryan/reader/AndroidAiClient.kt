@@ -3,6 +3,7 @@
 package com.aryan.reader
 
 import com.aryan.reader.shared.ReaderAiFeature as AiFeature
+import com.aryan.reader.shared.OPENAI_COMPATIBLE_PROVIDER
 
 import android.content.Context
 import androidx.compose.foundation.background
@@ -36,10 +37,42 @@ import org.commonmark.parser.Parser
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
+import java.io.BufferedReader
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.util.Locale
+import java.util.UUID
 
 private const val AI_DEFINE_SYSTEM_INSTRUCTION = "You are an AI-powered dictionary. Your goal is to provide a concise and easy-to-understand definition for the given word, phrase or paragraphs. Keep the explanation brief. Respond only with the definition text, without any preamble. Do not send your thoughts, only the final definition you arrived on. no emoji."
+private const val AI_DEFINE_SYSTEM_INSTRUCTION_ZH_HANS = "你是一个简洁的中文词典助手。请用简体中文解释用户选中的词语或段落，说明其含义、词性及常见用法；即使选中的内容来自英文或其他语言，也必须用简体中文解释，不要只输出英文翻译。直接输出释义正文，不要复述原词，不要寒暄，不要展示思考过程，不要使用表情符号。"
+
+internal data class AiDefinitionPrompt(
+    val systemInstruction: String,
+    val userPrompt: String,
+)
+
+internal fun isSimplifiedChineseDictionaryLocale(locale: Locale): Boolean {
+    if (!locale.language.equals("zh", ignoreCase = true)) return false
+    val script = locale.script
+    if (script.equals("Hant", ignoreCase = true)) return false
+    if (script.equals("Hans", ignoreCase = true)) return true
+    return locale.country.uppercase(Locale.ROOT) !in setOf("TW", "HK", "MO")
+}
+
+internal fun aiDefinitionPrompt(locale: Locale, text: String): AiDefinitionPrompt {
+    return if (isSimplifiedChineseDictionaryLocale(locale)) {
+        AiDefinitionPrompt(
+            systemInstruction = AI_DEFINE_SYSTEM_INSTRUCTION_ZH_HANS,
+            userPrompt = "请用简体中文解释以下选中的词句：\n\"$text\"",
+        )
+    } else {
+        AiDefinitionPrompt(
+            systemInstruction = AI_DEFINE_SYSTEM_INSTRUCTION,
+            userPrompt = "Define: \"$text\"",
+        )
+    }
+}
 
 suspend fun fetchAiDefinition(
     text: String,
@@ -55,6 +88,10 @@ suspend fun fetchAiDefinition(
         return
     }
     Timber.d("Fetching AI definition for: '$text'")
+    val prompt = aiDefinitionPrompt(
+        locale = context.resources.configuration.locales[0],
+        text = text,
+    )
 
     @Suppress("KotlinConstantConditions")
     if (BuildConfig.FLAVOR == "oss") {
@@ -63,12 +100,11 @@ suspend fun fetchAiDefinition(
             onFinish()
             return
         }
-        val systemInstruction = AI_DEFINE_SYSTEM_INSTRUCTION
         callByokTextAi(
             context = context,
             feature = AiFeature.DEFINE,
-            systemInstruction = systemInstruction,
-            userPrompt = "Define: \"$text\"",
+            systemInstruction = prompt.systemInstruction,
+            userPrompt = prompt.userPrompt,
             temperature = 0.1,
             maxTokens = 256,
             onUpdate = onUpdate,
@@ -84,8 +120,8 @@ suspend fun fetchAiDefinition(
         callByokTextAi(
             context = context,
             feature = AiFeature.DEFINE,
-            systemInstruction = AI_DEFINE_SYSTEM_INSTRUCTION,
-            userPrompt = "Define: \"$text\"",
+            systemInstruction = prompt.systemInstruction,
+            userPrompt = prompt.userPrompt,
             temperature = 0.1,
             maxTokens = 256,
             onUpdate = onUpdate,
@@ -353,6 +389,151 @@ internal fun buildGroqPayload(
     }
 }
 
+internal fun buildOpenAiCompatiblePayload(
+    model: String,
+    systemInstruction: String,
+    userPrompt: String,
+    temperature: Double,
+    maxTokens: Int
+): JSONObject {
+    return JSONObject().apply {
+        put("model", model)
+        put("messages", JSONArray().apply {
+            put(JSONObject().apply {
+                put("role", "system")
+                put("content", systemInstruction)
+            })
+            put(JSONObject().apply {
+                put("role", "user")
+                put("content", userPrompt)
+            })
+        })
+        put("temperature", temperature)
+        put("top_p", 0.95)
+        put("max_tokens", maxTokens)
+        put("stream", true)
+    }
+}
+
+internal fun isOpenCodeEndpoint(baseUrl: String): Boolean {
+    val normalized = normalizeOpenAiCompatibleBaseUrl(baseUrl) ?: return false
+    return runCatching { URI(normalized).host }
+        .getOrNull()
+        ?.equals("opencode.ai", ignoreCase = true) == true
+}
+
+/**
+ * OpenCode's Go endpoint requires a session header for routing, and its docs
+ * ask compatible clients to identify themselves with an app-specific user
+ * agent. Keep that provider-specific behavior scoped to its host so other
+ * OpenAI-compatible services receive no unexpected headers.
+ */
+internal fun openAiCompatibleHeaders(
+    baseUrl: String,
+    apiKey: String,
+    sessionId: String,
+    userAgent: String = "EpistemeReader/${BuildConfig.VERSION_NAME}",
+): Map<String, String> = buildMap {
+    put("Authorization", "Bearer $apiKey")
+    put("User-Agent", userAgent)
+    if (isOpenCodeEndpoint(baseUrl)) {
+        put("x-opencode-session", sessionId)
+    }
+}
+
+internal data class OpenAiCompatibleStreamResult(
+    val hasReceivedData: Boolean,
+    val errorMessage: String? = null
+)
+
+private class OpenAiCompatibleSseParser(
+    private val onUpdate: (String) -> Unit
+) {
+    private val dataLines = mutableListOf<String>()
+    private var done = false
+    var hasReceivedData = false
+        private set
+    var errorMessage: String? = null
+        private set
+
+    fun consume(rawLine: String) {
+        if (done) return
+        val line = rawLine.trimEnd('\r')
+        if (line.isBlank()) {
+            dispatch()
+            return
+        }
+        if (line.startsWith(":")) return
+        if (line.startsWith("data:")) {
+            dataLines += line.removePrefix("data:").trimStart()
+        }
+    }
+
+    fun finish() {
+        if (!done) dispatch()
+    }
+
+    private fun dispatch() {
+        if (dataLines.isEmpty()) return
+        val payload = dataLines.joinToString("\n").trim()
+        dataLines.clear()
+        if (payload.isBlank()) return
+        if (payload == "[DONE]") {
+            done = true
+            return
+        }
+        val chunk = runCatching { JSONObject(payload) }.getOrNull() ?: return
+        chunk.opt("error")?.takeUnless { it == JSONObject.NULL }?.let { error ->
+            errorMessage = openAiCompatibleErrorMessage(error) ?: "AI provider error."
+            done = true
+            return
+        }
+        val choice = chunk.optJSONArray("choices")?.optJSONObject(0) ?: return
+        val content = openAiCompatibleContent(choice.optJSONObject("delta")?.opt("content"))
+        if (!content.isNullOrEmpty()) {
+            onUpdate(content)
+            hasReceivedData = true
+        }
+    }
+}
+
+internal fun readOpenAiCompatibleStream(
+    reader: BufferedReader,
+    onUpdate: (String) -> Unit
+): OpenAiCompatibleStreamResult {
+    val parser = OpenAiCompatibleSseParser(onUpdate)
+    var line: String?
+    while (reader.readLine().also { line = it } != null) {
+        parser.consume(line.orEmpty())
+        if (parser.errorMessage != null) break
+    }
+    parser.finish()
+    return OpenAiCompatibleStreamResult(parser.hasReceivedData, parser.errorMessage)
+}
+
+private fun openAiCompatibleContent(value: Any?): String? = when (value) {
+    is String -> value
+    is JSONArray -> buildString {
+        for (index in 0 until value.length()) {
+            val part = value.optJSONObject(index) ?: continue
+            val type = part.optString("type")
+            if (type.isBlank() || type == "text" || type == "output_text") {
+                append(part.optString("text"))
+            }
+        }
+    }.takeIf { it.isNotEmpty() }
+    else -> null
+}
+
+private fun openAiCompatibleErrorMessage(value: Any?): String? {
+    val message = when (value) {
+        is JSONObject -> value.optString("message").ifBlank { value.optString("code") }
+        is String -> value
+        else -> ""
+    }.trim()
+    return message.takeIf { it.isNotEmpty() }?.take(300)
+}
+
 suspend fun callByokTextAi(
     context: Context,
     feature: AiFeature,
@@ -374,19 +555,43 @@ suspend fun callByokTextAi(
         onError(context.getString(R.string.ai_error_add_provider_key, aiProviderDisplayName(context, model.provider)))
         return@withContext false
     }
+    val isOpenAiCompatible = model.provider == OPENAI_COMPATIBLE_PROVIDER
+    if (isOpenAiCompatible && (BuildConfig.FLAVOR != "oss" || BuildConfig.IS_OFFLINE)) {
+        onError(context.getString(R.string.ai_error_offline_oss))
+        return@withContext false
+    }
+    val openAiCompatibleUrl = if (isOpenAiCompatible) {
+        buildOpenAiCompatibleChatCompletionsUrl(settings.openAiCompatibleBaseUrl).also { url ->
+            if (url == null) {
+                onError(context.getString(R.string.ai_error_openai_compatible_invalid_base_url))
+                return@withContext false
+            }
+        }
+    } else {
+        null
+    }
 
     var connection: HttpURLConnection? = null
     try {
-        val url = if (model.provider == "groq") {
-            URL("https://api.groq.com/openai/v1/chat/completions")
-        } else {
-            URL("https://generativelanguage.googleapis.com/v1beta/models/${model.name}:streamGenerateContent?key=$apiKey")
+        val url = when {
+            isOpenAiCompatible -> URL(openAiCompatibleUrl!!)
+            model.provider == "groq" -> URL("https://api.groq.com/openai/v1/chat/completions")
+            else -> URL("https://generativelanguage.googleapis.com/v1beta/models/${model.name}:streamGenerateContent?key=$apiKey")
         }
         connection = url.openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
         connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        connection.setRequestProperty("Accept", "application/json")
-        if (model.provider == "groq") {
+        connection.setRequestProperty(
+            "Accept",
+            if (isOpenAiCompatible) "text/event-stream" else "application/json"
+        )
+        if (isOpenAiCompatible) {
+            openAiCompatibleHeaders(
+                baseUrl = settings.openAiCompatibleBaseUrl,
+                apiKey = apiKey,
+                sessionId = UUID.randomUUID().toString(),
+            ).forEach { (name, value) -> connection.setRequestProperty(name, value) }
+        } else if (model.provider == "groq") {
             connection.setRequestProperty("Authorization", "Bearer $apiKey")
         }
         connection.connectTimeout = 15000
@@ -394,10 +599,14 @@ suspend fun callByokTextAi(
         connection.doOutput = true
         connection.doInput = true
 
-        val payload = if (model.provider == "groq") {
-            buildGroqPayload(model.name, systemInstruction, userPrompt, temperature, maxTokens)
-        } else {
-            JSONObject().apply {
+        val payload = when {
+            isOpenAiCompatible -> buildOpenAiCompatiblePayload(
+                model.name, systemInstruction, userPrompt, temperature, maxTokens
+            )
+            model.provider == "groq" -> buildGroqPayload(
+                model.name, systemInstruction, userPrompt, temperature, maxTokens
+            )
+            else -> JSONObject().apply {
                 put("contents", JSONArray().put(JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().apply { put("text", userPrompt) }))
                 }))
@@ -422,13 +631,24 @@ suspend fun callByokTextAi(
 
         val responseCode = connection.responseCode
         if (responseCode == HttpURLConnection.HTTP_OK) {
-            val hasData = if (model.provider == "groq") {
-                streamGroqAiResponse(connection, onUpdate, onError)
+            if (isOpenAiCompatible) {
+                val result = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    readOpenAiCompatibleStream(reader, onUpdate)
+                }
+                result.errorMessage?.let(onError)
+                if (!result.hasReceivedData && result.errorMessage == null) {
+                    onError(context.getString(R.string.ai_error_provider_empty_response))
+                }
+                result.hasReceivedData
             } else {
-                streamGeminiAiResponse(connection, onUpdate, onError, context.getString(R.string.ai_error_blocked_safety))
+                val hasData = if (model.provider == "groq") {
+                    streamGroqAiResponse(connection, onUpdate, onError)
+                } else {
+                    streamGeminiAiResponse(connection, onUpdate, onError, context.getString(R.string.ai_error_blocked_safety))
+                }
+                if (!hasData) onError(context.getString(R.string.ai_error_provider_empty_response))
+                hasData
             }
-            if (!hasData) onError(context.getString(R.string.ai_error_provider_empty_response))
-            hasData
         } else {
             val errorBody = try { connection.errorStream?.bufferedReader()?.use { it.readText() } } catch (_: Exception) { null }
             onError(context.getString(R.string.ai_error_provider_error, responseCode, errorBody.orEmpty().take(300)))

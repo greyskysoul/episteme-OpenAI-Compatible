@@ -12,6 +12,7 @@ import com.aryan.reader.shared.ReaderAiModelOption as AiModelOption
 import com.aryan.reader.shared.ReaderAiFeature as AiFeature
 
 import com.aryan.reader.shared.ReaderFishVoice as FishVoice
+import com.aryan.reader.shared.OPENAI_COMPATIBLE_PROVIDER
 
 import androidx.compose.material3.ExperimentalMaterial3Api
 
@@ -48,6 +49,9 @@ internal const val PREF_AI_HIDE_READER_FEATURES = "hide_reader_ai_features"
 internal const val PREF_AI_GEMINI_KEY = "gemini_key"
 internal const val PREF_AI_GROQ_KEY = "groq_key"
 internal const val PREF_AI_FISH_KEY = "fish_key"
+internal const val PREF_AI_OPENAI_COMPATIBLE_KEY = "openai_compatible_key"
+internal const val PREF_AI_OPENAI_COMPATIBLE_BASE_URL = "openai_compatible_base_url"
+internal const val PREF_AI_OPENAI_COMPATIBLE_MODEL = "openai_compatible_model"
 internal const val PREF_AI_USE_ONE_MODEL = "use_one_model"
 internal const val PREF_AI_MODEL_ALL = "model_all"
 internal const val PREF_AI_MODEL_DEFINE = "model_define"
@@ -83,11 +87,62 @@ internal fun aiProviderDisplayName(context: Context, provider: String): String {
         "gemini" -> context.getString(R.string.provider_gemini)
         "groq" -> context.getString(R.string.provider_groq)
         "fish" -> context.getString(R.string.provider_fish)
+        OPENAI_COMPATIBLE_PROVIDER -> context.getString(R.string.provider_openai_compatible)
         else -> provider.replaceFirstChar { it.titlecase(Locale.ROOT) }
     }
 }
 
 val aiByokModelOptions: List<AiModelOption> = com.aryan.reader.shared.ReaderAiModelOptions
+
+/**
+ * Android's text model picker includes the manually configured OpenAI-compatible
+ * model in addition to the built-in provider models. The shared mobile screen
+ * remains unchanged for iOS by accepting this list as an optional parameter.
+ */
+internal fun androidAiModelOptions(settings: AiByokSettings): List<AiModelOption> {
+    val model = settings.openAiCompatibleModel.trim()
+    if (model.isBlank()) return aiByokModelOptions
+    return aiByokModelOptions + AiModelOption(
+        provider = OPENAI_COMPATIBLE_PROVIDER,
+        name = model,
+        label = "OpenAI-Compatible - $model",
+    )
+}
+
+/**
+ * Keeps selected OpenAI-compatible features in sync when the user edits the
+ * model ID. Only the compatible provider's selections are rewritten.
+ */
+internal fun withOpenAiCompatibleModel(
+    settings: AiByokSettings,
+    model: String
+): AiByokSettings {
+    val trimmedModel = model.trim()
+    val nextId = if (trimmedModel.isBlank()) "" else "$OPENAI_COMPATIBLE_PROVIDER:$trimmedModel"
+    fun migrate(id: String): String =
+        if (id.startsWith("$OPENAI_COMPATIBLE_PROVIDER:")) nextId else id
+    return settings.copy(
+        openAiCompatibleModel = trimmedModel,
+        modelForAll = migrate(settings.modelForAll),
+        defineModel = migrate(settings.defineModel),
+        summarizeModel = migrate(settings.summarizeModel),
+        recapModel = migrate(settings.recapModel),
+    )
+}
+
+/** Normalizes the HTTPS base URL before `/chat/completions` is appended. */
+internal fun normalizeOpenAiCompatibleBaseUrl(raw: String): String? {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isBlank()) return null
+    val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+    if (!uri.scheme.equals("https", ignoreCase = true)) return null
+    if (uri.host.isNullOrBlank()) return null
+    if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+    return trimmed
+}
+
+internal fun buildOpenAiCompatibleChatCompletionsUrl(raw: String): String? =
+    normalizeOpenAiCompatibleBaseUrl(raw)?.let { "$it/chat/completions" }
 
 internal fun Context.aiPrefs() = getSharedPreferences(AI_PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -157,6 +212,9 @@ fun loadAiByokSettings(context: Context): AiByokSettings {
         geminiKey = decryptAiSecret(prefs.getString(PREF_AI_GEMINI_KEY, "")),
         groqKey = decryptAiSecret(prefs.getString(PREF_AI_GROQ_KEY, "")),
         fishKey = decryptAiSecret(prefs.getString(PREF_AI_FISH_KEY, "")),
+        openAiCompatibleKey = decryptAiSecret(prefs.getString(PREF_AI_OPENAI_COMPATIBLE_KEY, "")),
+        openAiCompatibleBaseUrl = prefs.getString(PREF_AI_OPENAI_COMPATIBLE_BASE_URL, "") ?: "",
+        openAiCompatibleModel = prefs.getString(PREF_AI_OPENAI_COMPATIBLE_MODEL, "") ?: "",
         useOneModel = prefs.getBoolean(PREF_AI_USE_ONE_MODEL, true),
         modelForAll = prefs.getString(PREF_AI_MODEL_ALL, "") ?: "",
         defineModel = prefs.getString(PREF_AI_MODEL_DEFINE, "") ?: "",
@@ -171,9 +229,11 @@ fun loadAiByokSettings(context: Context): AiByokSettings {
     val geminiStored = prefs.getString(PREF_AI_GEMINI_KEY, "").orEmpty()
     val groqStored = prefs.getString(PREF_AI_GROQ_KEY, "").orEmpty()
     val fishStored = prefs.getString(PREF_AI_FISH_KEY, "").orEmpty()
+    val openAiCompatibleStored = prefs.getString(PREF_AI_OPENAI_COMPATIBLE_KEY, "").orEmpty()
     if ((geminiStored.isNotBlank() && !geminiStored.startsWith(ENCRYPTION_PREFIX)) ||
         (groqStored.isNotBlank() && !groqStored.startsWith(ENCRYPTION_PREFIX)) ||
-        (fishStored.isNotBlank() && !fishStored.startsWith(ENCRYPTION_PREFIX))
+        (fishStored.isNotBlank() && !fishStored.startsWith(ENCRYPTION_PREFIX)) ||
+        (openAiCompatibleStored.isNotBlank() && !openAiCompatibleStored.startsWith(ENCRYPTION_PREFIX))
     ) {
         saveAiByokSettings(context, settings)
     }
@@ -189,6 +249,9 @@ fun saveAiByokSettings(context: Context, settings: AiByokSettings) {
         putString(PREF_AI_GEMINI_KEY, encryptAiSecret(settings.geminiKey.trim()))
         putString(PREF_AI_GROQ_KEY, encryptAiSecret(settings.groqKey.trim()))
         putString(PREF_AI_FISH_KEY, encryptAiSecret(settings.fishKey.trim()))
+        putString(PREF_AI_OPENAI_COMPATIBLE_KEY, encryptAiSecret(settings.openAiCompatibleKey.trim()))
+        putString(PREF_AI_OPENAI_COMPATIBLE_BASE_URL, settings.openAiCompatibleBaseUrl)
+        putString(PREF_AI_OPENAI_COMPATIBLE_MODEL, settings.openAiCompatibleModel)
         putBoolean(PREF_AI_USE_ONE_MODEL, settings.useOneModel)
         putString(PREF_AI_MODEL_ALL, settings.modelForAll)
         putString(PREF_AI_MODEL_DEFINE, settings.defineModel)
@@ -204,6 +267,7 @@ fun saveAiByokKey(context: Context, provider: String, key: String) {
         "gemini" -> current.copy(geminiKey = key)
         "groq" -> current.copy(groqKey = key)
         "fish" -> current.copy(fishKey = key)
+        OPENAI_COMPATIBLE_PROVIDER -> current.copy(openAiCompatibleKey = key)
         else -> current
     }
     saveAiByokSettings(context, updated)
@@ -228,6 +292,7 @@ fun maskedAiByokKey(context: Context, provider: String): String {
             "gemini" -> settings.geminiKey
             "groq" -> settings.groqKey
             "fish" -> settings.fishKey
+            OPENAI_COMPATIBLE_PROVIDER -> settings.openAiCompatibleKey
             else -> ""
         }
     )
@@ -243,7 +308,7 @@ fun saveHideReaderAiFeatures(context: Context, hidden: Boolean) {
 
 fun hasAiByokKey(context: Context): Boolean {
     val settings = loadAiByokSettings(context)
-    return settings.geminiKey.isNotBlank() || settings.groqKey.isNotBlank() || settings.fishKey.isNotBlank()
+    return settings.hasAnyAiKey
 }
 
 /**
@@ -251,7 +316,16 @@ fun hasAiByokKey(context: Context): Boolean {
  * for that feature, even on Pro builds.
  */
 internal fun isByokModelReady(context: Context, feature: AiFeature): Boolean {
-    return loadAiByokSettings(context).hasByokModel(feature)
+    val settings = loadAiByokSettings(context)
+    val modelId = settings.modelIdFor(feature)
+    if (modelId.startsWith("$OPENAI_COMPATIBLE_PROVIDER:")) {
+        val expectedId = "$OPENAI_COMPATIBLE_PROVIDER:${settings.openAiCompatibleModel.trim()}"
+        return modelId == expectedId &&
+            settings.openAiCompatibleModel.isNotBlank() &&
+            settings.apiKeyFor(OPENAI_COMPATIBLE_PROVIDER).isNotBlank() &&
+            normalizeOpenAiCompatibleBaseUrl(settings.openAiCompatibleBaseUrl) != null
+    }
+    return settings.hasByokModel(feature)
 }
 
 @Suppress("KotlinConstantConditions")
@@ -279,6 +353,15 @@ internal fun isByokTtsReady(context: Context): Boolean {
 }
 
 fun aiModelById(id: String): AiModelOption? {
+    if (id.startsWith("$OPENAI_COMPATIBLE_PROVIDER:")) {
+        val name = id.removePrefix("$OPENAI_COMPATIBLE_PROVIDER:").trim()
+        if (name.isBlank()) return null
+        return AiModelOption(
+            provider = OPENAI_COMPATIBLE_PROVIDER,
+            name = name,
+            label = "OpenAI-Compatible - $name",
+        )
+    }
     return aiByokModelOptions.firstOrNull { it.id == id }
 }
 

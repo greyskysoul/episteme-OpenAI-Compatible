@@ -226,6 +226,23 @@ class ReaderExtrasModelsTest {
     }
 
     @Test
+    fun `openai compatible settings keep custom model and provider key`() {
+        val settings = ReaderAiByokSettings(
+            openAiCompatibleKey = "  sk-test  ",
+            openAiCompatibleBaseUrl = " https://api.example.com/v1 ",
+            openAiCompatibleModel = " custom-model ",
+            modelForAll = "openai_compatible:custom-model",
+        ).sanitized()
+
+        assertEquals("sk-test", settings.apiKeyFor(OPENAI_COMPATIBLE_PROVIDER))
+        assertEquals("https://api.example.com/v1", settings.openAiCompatibleBaseUrl)
+        assertEquals("custom-model", settings.openAiCompatibleModel)
+        assertEquals("openai_compatible:custom-model", settings.modelForAll)
+        assertTrue(settings.hasAnyAiKey)
+        assertTrue(settings.areReaderAiFeaturesAvailable)
+    }
+
+    @Test
     fun `BYOK cloud tts is available only with gemini key and cloud tts model`() {
         assertFalse(ReaderAiByokSettings(geminiKey = "key").isCloudTtsAvailable)
         assertFalse(ReaderAiByokSettings(ttsModel = GEMINI_CLOUD_TTS_MODEL_ID).isCloudTtsAvailable)

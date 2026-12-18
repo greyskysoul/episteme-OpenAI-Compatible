@@ -627,7 +627,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
         ),
         showGitHub = isOss,
         onDismiss = onDismiss,
-        onGitHubClick = { uriHandler.openUri("https://github.com/Aryan-Raj3112/episteme") },
+        onGitHubClick = { uriHandler.openUri("https://github.com/greyskysoul/episteme-OpenAI-Compatible") },
         onPrivacyClick = { uriHandler.openUri(PRIVACY_POLICY_URL) },
         onTermsClick = { uriHandler.openUri(TERMS_URL) },
         onLicensesClick = { uriHandler.openUri(LICENSES_URL) },

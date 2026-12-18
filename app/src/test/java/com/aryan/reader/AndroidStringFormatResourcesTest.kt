@@ -12,10 +12,10 @@ import org.junit.Test
 class AndroidStringFormatResourcesTest {
 
     @Test
-    fun `oss flavor uses standard launcher label`() {
+    fun `oss flavor uses the unofficial fork launcher label`() {
         val ossStrings = readStringResources(File(findOssResDirectory(), "values/strings.xml"))
 
-        assertEquals("Episteme", ossStrings["app_name"])
+        assertEquals("Episteme OAIC (Unofficial)", ossStrings["app_name"])
     }
 
     @Test
